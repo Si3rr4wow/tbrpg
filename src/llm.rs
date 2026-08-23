@@ -10,24 +10,53 @@ use llama_cpp_2::model::params::LlamaModelParams;
 use llama_cpp_2::model::{AddBos, LlamaChatMessage, LlamaChatTemplate, LlamaModel};
 use llama_cpp_2::sampling::LlamaSampler;
 use llama_cpp_2::send_logs_to_tracing;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use strum::{EnumIter, IntoEnumIterator};
 
 use crate::action::Direction;
 
-const SYSTEM_PROMPT: &str = "\
+fn system_prompt() -> String {
+    let dirs = join_english(Direction::iter().map(Direction::as_str));
+    format!(
+        "\
 You classify a player's sentence in an empty void.
-If they clearly ask to go a cardinal direction, set intent to move and direction to north, south, east, or west.
+If they clearly ask to go a cardinal direction, set intent to move and direction to {dirs}.
 If the text is filler, a typo, hesitation, key-noise, or does not ask to move, set intent to none.
-Never invent a direction. Reply with JSON only.";
+Never invent a direction. Reply with JSON only."
+    )
+}
 
-/// GBNF twin of the old Ollama JSON schema. Hand-written: schema-to-grammar plus a second
-/// `accept()` after `sample()` (which already accepts) emptied the grammar stacks and aborted.
-const REPLY_GBNF: &str = r#"
-root ::= "{" ws "\"intent\"" ws ":" ws intent ws "," ws "\"direction\"" ws ":" ws direction ws "}"
-intent ::= "\"move\"" | "\"none\""
-direction ::= "\"north\"" | "\"south\"" | "\"east\"" | "\"west\""
+fn join_english(names: impl IntoIterator<Item = &'static str>) -> String {
+    let names: Vec<_> = names.into_iter().collect();
+    match names.as_slice() {
+        [] => String::new(),
+        [one] => (*one).to_string(),
+        [rest @ .., last] => format!("{}, or {last}", rest.join(", ")),
+    }
+}
+
+/// GBNF twin of the model JSON. Built from Intent/Direction so a second
+/// `accept()` after `sample()` (which already accepts) is still forbidden —
+/// that emptied the grammar stacks and aborted.
+fn reply_gbnf() -> String {
+    format!(
+        r#"root ::= "{{" ws "\"intent\"" ws ":" ws intent ws "," ws "\"direction\"" ws ":" ws direction ws "}}"
+intent ::= {intent}
+direction ::= {direction}
 ws ::= [ \t\n]*
-"#;
+"#,
+        intent = gbnf_json_string_alts(Intent::iter().map(Intent::as_str)),
+        direction = gbnf_json_string_alts(Direction::iter().map(Direction::as_str)),
+    )
+}
+
+fn gbnf_json_string_alts(names: impl IntoIterator<Item = &'static str>) -> String {
+    names
+        .into_iter()
+        .map(|name| format!(r#""\"{name}\"""#))
+        .collect::<Vec<_>>()
+        .join(" | ")
+}
 
 pub const SIDECAR_GGUF: &str = "qwen2.5-0.5b.gguf";
 
@@ -53,11 +82,20 @@ impl std::fmt::Display for InterpretError {
 
 impl std::error::Error for InterpretError {}
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize, Serialize, EnumIter)]
 #[serde(rename_all = "lowercase")]
 enum Intent {
     Move,
     None,
+}
+
+impl Intent {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Move => "move",
+            Self::None => "none",
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -152,7 +190,7 @@ impl Interpreter {
         };
 
         let messages = [
-            LlamaChatMessage::new("system".into(), SYSTEM_PROMPT.into())
+            LlamaChatMessage::new("system".into(), system_prompt())
                 .map_err(|err| InterpretError::Unreachable(err.to_string()))?,
             LlamaChatMessage::new("user".into(), input.into())
                 .map_err(|err| InterpretError::Unreachable(err.to_string()))?,
@@ -193,7 +231,7 @@ impl Interpreter {
         ctx.decode(&mut batch)
             .map_err(|err| InterpretError::Unreachable(err.to_string()))?;
 
-        let grammar = LlamaSampler::grammar(&self.model, REPLY_GBNF, "root")
+        let grammar = LlamaSampler::grammar(&self.model, &reply_gbnf(), "root")
             .map_err(|err| InterpretError::Unreachable(err.to_string()))?;
         let mut sampler = LlamaSampler::chain_simple([grammar, LlamaSampler::greedy()]);
 
@@ -228,12 +266,57 @@ impl Interpreter {
 mod tests {
     use super::*;
 
+    fn gbnf_quoted(name: &str) -> String {
+        format!(r#""\"{name}\"""#)
+    }
+
+    fn serde_lowercase_name<T: Serialize>(value: T) -> String {
+        serde_json::to_value(value)
+            .unwrap()
+            .as_str()
+            .expect("enum serializes as a string")
+            .to_string()
+    }
+
     #[test]
-    fn south_json_ok() {
-        assert_eq!(
-            direction_from_model_json(r#"{ "intent": "move", "direction": "south" }"#).unwrap(),
-            Direction::South
-        );
+    fn as_str_matches_serde_lowercase() {
+        for direction in Direction::iter() {
+            assert_eq!(direction.as_str(), serde_lowercase_name(direction));
+        }
+        for intent in Intent::iter() {
+            assert_eq!(intent.as_str(), serde_lowercase_name(intent));
+        }
+    }
+
+    #[test]
+    fn reply_gbnf_lists_every_json_name() {
+        let grammar = reply_gbnf();
+        for intent in Intent::iter() {
+            assert!(
+                grammar.contains(&gbnf_quoted(intent.as_str())),
+                "missing intent {}",
+                intent.as_str()
+            );
+        }
+        for direction in Direction::iter() {
+            assert!(
+                grammar.contains(&gbnf_quoted(direction.as_str())),
+                "missing direction {}",
+                direction.as_str()
+            );
+        }
+        assert!(!grammar.contains(&gbnf_quoted("northwest")));
+    }
+
+    #[test]
+    fn every_direction_json_ok() {
+        for direction in Direction::iter() {
+            let body = format!(
+                r#"{{ "intent": "move", "direction": "{}" }}"#,
+                direction.as_str()
+            );
+            assert_eq!(direction_from_model_json(&body).unwrap(), direction);
+        }
     }
 
     #[test]

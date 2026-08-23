@@ -1,8 +1,9 @@
 //! Cardinals in the Void: +x is east, +y is north.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use strum::EnumIter;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, EnumIter)]
 #[serde(rename_all = "lowercase")]
 pub enum Direction {
     North,
