@@ -123,7 +123,16 @@ impl Interpreter {
         let backend =
             LlamaBackend::init().map_err(|err| InterpretError::Unreachable(err.to_string()))?;
 
-        let model_params = LlamaModelParams::default().with_n_gpu_layers(1000);
+        let model_params = {
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            {
+                LlamaModelParams::default().with_n_gpu_layers(1000)
+            }
+            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+            {
+                LlamaModelParams::default()
+            }
+        };
         let model = LlamaModel::load_from_file(&backend, path, &model_params)
             .map_err(|err| InterpretError::Unreachable(err.to_string()))?;
 

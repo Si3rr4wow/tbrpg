@@ -21,11 +21,7 @@ fi
 cp "$model" "$dist/qwen2.5-0.5b.gguf"
 
 cp "$root/LICENSE" "$dist/"
-
-qwen_lic="$HOME/.ollama/models/blobs/sha256-832dd9e00a68dd83b3c3fb9f5588dad7dcf337a0db50f7d9483f310cd292e92e"
-if [[ -f "$qwen_lic" ]]; then
-  cp "$qwen_lic" "$dist/LICENSE-qwen2.5.txt"
-fi
+cp "$root/licenses/LICENSE-qwen2.5.txt" "$dist/"
 
 rm -f "$root/dist/tbrpg-macos.zip"
 (

@@ -1,0 +1,74 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Download GGUF
+        run: |
+          chmod +x scripts/download-gguf.sh
+          scripts/download-gguf.sh "$HOME/models/qwen2.5-0.5b.gguf"
+      - name: Bundle
+        run: |
+          chmod +x scripts/bundle.sh
+          ./scripts/bundle.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tbrpg-macos
+          path: dist/tbrpg-macos.zip
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: KyleMayes/install-llvm-action@v2
+        with:
+          version: "18"
+      - uses: jakoch/install-vulkan-sdk-action@v1
+        with:
+          cache: true
+          stripdown: true
+          install_runtime: true
+      - name: Download GGUF
+        shell: bash
+        run: |
+          chmod +x scripts/download-gguf.sh
+          mkdir -p "$HOME/models"
+          scripts/download-gguf.sh "$HOME/models/qwen2.5-0.5b.gguf"
+      - name: Bundle
+        shell: pwsh
+        run: ./scripts/bundle.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tbrpg-windows
+          path: dist/tbrpg-windows.zip
+
+  publish:
+    needs: [macos, windows]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/tbrpg-macos/tbrpg-macos.zip
+            artifacts/tbrpg-windows/tbrpg-windows.zip

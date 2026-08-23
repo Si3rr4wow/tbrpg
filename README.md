@@ -6,15 +6,29 @@ The engine owns the Void. A local GGUF (llama.cpp, in-process) maps free text to
 
 Load order: `TBRPG_MODEL` if it is a file, else `qwen2.5-0.5b.gguf` next to the binary.
 
-```sh
-# dev, any GGUF
-TBRPG_MODEL="$HOME/models/qwen2.5-0.5b.gguf" cargo run --release
+## macOS
 
-# zip for a friend (copies ~/models/qwen2.5-0.5b.gguf, or TBRPG_BUNDLE_MODEL)
+Needs a C toolchain (Xcode / CLT). llama.cpp uses **Metal**.
+
+```sh
+TBRPG_MODEL="$HOME/models/qwen2.5-0.5b.gguf" cargo run --release
 ./scripts/bundle.sh
 unzip dist/tbrpg-macos.zip
 cd tbrpg && ./tbrpg
 ```
+
+## Windows
+
+Needs Visual Studio Build Tools (C++), CMake, Clang (for bindgen), and the [Vulkan SDK](https://vulkan.lunarg.com/) with `VULKAN_SDK` set. llama.cpp uses **Vulkan**.
+
+```powershell
+$env:TBRPG_MODEL = "$HOME\models\qwen2.5-0.5b.gguf"
+cargo run --release
+.\scripts\bundle.ps1
+# dist\tbrpg-windows.zip — unzip and run tbrpg.exe from that folder
+```
+
+`TBRPG_BUNDLE_MODEL` overrides which GGUF the bundle scripts copy. GitHub Releases (tag `v*`) attach both zips.
 
 `n` / `north` skip the model. `cargo test` does not load weights.
 
