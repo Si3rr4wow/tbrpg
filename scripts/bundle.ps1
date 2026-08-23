@@ -3,7 +3,19 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 Set-Location $root
 
+# VS generator + cmake --parallel races ExternalProject vulkan-shaders-gen (missing cmake_install.cmake).
+if (-not $env:CMAKE_GENERATOR) {
+    if (Get-Command ninja -ErrorAction SilentlyContinue) {
+        $env:CMAKE_GENERATOR = "Ninja"
+    } else {
+        $env:CMAKE_BUILD_PARALLEL_LEVEL = "1"
+    }
+}
+
 cargo build --release
+if ($LASTEXITCODE -ne 0) {
+    throw "cargo build --release failed with exit code $LASTEXITCODE"
+}
 
 $dist = Join-Path $root "dist\tbrpg"
 if (Test-Path $dist) {
