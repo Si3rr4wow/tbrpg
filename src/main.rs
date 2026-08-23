@@ -1,7 +1,7 @@
 use std::io::{self, BufRead, Write};
 
 use tbrpg::action::{Line, classify_line};
-use tbrpg::llm::{InterpretError, Interpreter};
+use tbrpg::llm::{InterpretError, Interpreter, SIDECAR_GGUF};
 use tbrpg::world::Position;
 
 fn main() {
@@ -22,7 +22,7 @@ fn run() -> io::Result<()> {
         Err(err) => {
             writeln!(
                 stdout,
-                "{err}\nCardinals still work. Sentences will not, until TBRPG_MODEL points at a GGUF."
+                "{err}\nCardinals still work. Sentences will not, until TBRPG_MODEL points at a GGUF or {SIDECAR_GGUF} sits next to the binary."
             )?;
             None
         }

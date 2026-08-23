@@ -1,5 +1,5 @@
 use std::num::NonZeroU32;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use encoding_rs::UTF_8;
 use llama_cpp_2::LogOptions;
@@ -28,6 +28,8 @@ intent ::= "\"move\"" | "\"none\""
 direction ::= "\"north\"" | "\"south\"" | "\"east\"" | "\"west\""
 ws ::= [ \t\n]*
 "#;
+
+pub const SIDECAR_GGUF: &str = "qwen2.5-0.5b.gguf";
 
 const CTX_SIZE: u32 = 1024;
 const MAX_GEN: i32 = 64;
@@ -81,10 +83,29 @@ pub struct Interpreter {
     model: LlamaModel,
 }
 
+pub fn resolve_model_path(env_path: Option<&str>, exe_dir: &Path) -> Option<PathBuf> {
+    if let Some(raw) = env_path {
+        let path = PathBuf::from(raw);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    let sidecar = exe_dir.join(SIDECAR_GGUF);
+    sidecar.is_file().then_some(sidecar)
+}
+
 impl Interpreter {
     pub fn load() -> Result<Self, InterpretError> {
-        let path = std::env::var("TBRPG_MODEL")
-            .map_err(|_| InterpretError::Unreachable("TBRPG_MODEL is unset".into()))?;
+        let env = std::env::var("TBRPG_MODEL").ok();
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(Path::to_path_buf))
+            .unwrap_or_else(|| PathBuf::from("."));
+        let path = resolve_model_path(env.as_deref(), &exe_dir).ok_or_else(|| {
+            InterpretError::Unreachable(format!(
+                "set TBRPG_MODEL or put {SIDECAR_GGUF} next to the binary"
+            ))
+        })?;
         Self::load_from_path(path)
     }
 
@@ -236,5 +257,58 @@ mod tests {
         assert!(
             direction_from_model_json(r#"{ "intent": "move", "direction": "northwest" }"#).is_err()
         );
+    }
+
+    fn scratch_dir() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "tbrpg-resolve-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn env_file_wins_over_sidecar() {
+        let dir = scratch_dir();
+        let env_file = dir.join("custom.gguf");
+        let sidecar = dir.join(SIDECAR_GGUF);
+        std::fs::write(&env_file, b"env").unwrap();
+        std::fs::write(&sidecar, b"side").unwrap();
+        assert_eq!(
+            resolve_model_path(Some(env_file.to_str().unwrap()), &dir).unwrap(),
+            env_file
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sidecar_when_env_unset() {
+        let dir = scratch_dir();
+        let sidecar = dir.join(SIDECAR_GGUF);
+        std::fs::write(&sidecar, b"side").unwrap();
+        assert_eq!(resolve_model_path(None, &dir).unwrap(), sidecar);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_env_falls_back_to_sidecar() {
+        let dir = scratch_dir();
+        let sidecar = dir.join(SIDECAR_GGUF);
+        std::fs::write(&sidecar, b"side").unwrap();
+        assert_eq!(
+            resolve_model_path(Some("/no/such/tbrpg-model.gguf"), &dir).unwrap(),
+            sidecar
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn none_when_both_missing() {
+        assert!(resolve_model_path(None, Path::new("/no/such/tbrpg-exe-dir")).is_none());
     }
 }
