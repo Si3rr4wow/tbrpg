@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use strum::EnumIter;
 
+use crate::item::ItemKind;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, EnumIter)]
 #[serde(rename_all = "lowercase")]
 pub enum Direction {
@@ -23,9 +25,20 @@ impl Direction {
     }
 }
 
+/// Engine action after bypass or a successful model parse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    Move(Direction),
+    Take(ItemKind),
+    Inventory,
+}
+
 pub enum Line {
     Quit,
     Move(Direction),
+    /// Take whatever is on this tile. Bypass does not name an item.
+    Take,
+    Inventory,
     NeedsModel,
     /// CSI/arrow junk, fillers, or no letters — do not call the model.
     Reject,
@@ -37,6 +50,12 @@ pub fn classify_line(raw: &str) -> Line {
     if line.eq_ignore_ascii_case("quit") || line.eq_ignore_ascii_case("q") {
         return Line::Quit;
     }
+    if is_inventory_bypass(line) {
+        return Line::Inventory;
+    }
+    if is_take_bypass(line) {
+        return Line::Take;
+    }
     if let Some(direction) = parse_bypass(line) {
         return Line::Move(direction);
     }
@@ -44,6 +63,20 @@ pub fn classify_line(raw: &str) -> Line {
         return Line::Reject;
     }
     Line::NeedsModel
+}
+
+fn is_inventory_bypass(line: &str) -> bool {
+    matches!(
+        line.to_ascii_lowercase().as_str(),
+        "i" | "inv" | "inventory"
+    )
+}
+
+fn is_take_bypass(line: &str) -> bool {
+    matches!(
+        line.to_ascii_lowercase().as_str(),
+        "take" | "get" | "pickup"
+    )
 }
 
 /// ESC/CSI (including caret notation like `^[[A`), filler tokens, or no letters.
@@ -120,5 +153,30 @@ mod tests {
             classify_line("I wander toward the pale north"),
             Line::NeedsModel
         ));
+    }
+
+    #[test]
+    fn inventory_bypass() {
+        assert!(matches!(classify_line("i"), Line::Inventory));
+        assert!(matches!(classify_line("INV"), Line::Inventory));
+        assert!(matches!(classify_line("inventory"), Line::Inventory));
+    }
+
+    #[test]
+    fn take_bypass() {
+        assert!(matches!(classify_line("take"), Line::Take));
+        assert!(matches!(classify_line("GET"), Line::Take));
+        assert!(matches!(classify_line("pickup"), Line::Take));
+    }
+
+    #[test]
+    fn bag_sentences_need_the_model() {
+        assert!(matches!(
+            classify_line("check my backpack"),
+            Line::NeedsModel
+        ));
+        assert!(matches!(classify_line("look in my bag"), Line::NeedsModel));
+        assert!(matches!(classify_line("scan inventory"), Line::NeedsModel));
+        assert!(matches!(classify_line("pick up the key"), Line::NeedsModel));
     }
 }

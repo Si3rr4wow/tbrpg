@@ -13,16 +13,21 @@ use llama_cpp_2::send_logs_to_tracing;
 use serde::{Deserialize, Serialize};
 use strum::{EnumIter, IntoEnumIterator};
 
-use crate::action::Direction;
+use crate::action::{Command, Direction};
+use crate::item::ItemKind;
 
 fn system_prompt() -> String {
     let dirs = join_english(Direction::iter().map(Direction::as_str));
+    let items = join_english(ItemKind::iter().map(ItemKind::as_str));
     format!(
         "\
 You classify a player's sentence in an empty void.
 If they clearly ask to go a cardinal direction, set intent to move and direction to {dirs}.
-If the text is filler, a typo, hesitation, key-noise, or does not ask to move, set intent to none.
-Never invent a direction. Reply with JSON only."
+If they ask to look in a bag, backpack, or pockets, or to scan or check inventory, set intent to inventory.
+If they ask to pick up, take, grab, or get a thing, set intent to take and item to one of: {items}.
+Allowed items: {items}. Never invent an item or a direction.
+If the text is filler, a typo, hesitation, key-noise, or does not match those intents, set intent to none.
+Reply with JSON only."
     )
 }
 
@@ -35,25 +40,56 @@ fn join_english(names: impl IntoIterator<Item = &'static str>) -> String {
     }
 }
 
-/// GBNF twin of the model JSON. Built from Intent/Direction so a second
-/// `accept()` after `sample()` (which already accepts) is still forbidden —
-/// that emptied the grammar stacks and aborted.
+/// GBNF twin of the model JSON. One object shape per intent. Do not call
+/// `accept()` after `sample()` (which already accepts) — that emptied the
+/// grammar stacks and aborted.
 fn reply_gbnf() -> String {
+    let intents: Vec<_> = Intent::iter().collect();
+    let root = intents
+        .iter()
+        .map(|intent| format!("{}-obj", intent.as_str()))
+        .collect::<Vec<_>>()
+        .join(" | ");
+    let objects = intents
+        .iter()
+        .copied()
+        .map(gbnf_object_rule)
+        .collect::<Vec<_>>()
+        .join("\n");
     format!(
-        r#"root ::= "{{" ws "\"intent\"" ws ":" ws intent ws "," ws "\"direction\"" ws ":" ws direction ws "}}"
-intent ::= {intent}
+        r#"root ::= {root}
+{objects}
 direction ::= {direction}
+item ::= {item}
 ws ::= [ \t\n]*
 "#,
-        intent = gbnf_json_string_alts(Intent::iter().map(Intent::as_str)),
         direction = gbnf_json_string_alts(Direction::iter().map(Direction::as_str)),
+        item = gbnf_json_string_alts(ItemKind::iter().map(ItemKind::as_str)),
     )
+}
+
+fn gbnf_object_rule(intent: Intent) -> String {
+    let mut rule = format!("{}-obj ::= ", intent.as_str());
+    rule.push_str(r#""{" ws "\"intent\"" ws ":" ws "#);
+    rule.push_str(&gbnf_json_string(intent.as_str()));
+    if let Some((key, gbnf_rule)) = intent.extra() {
+        rule.push_str(r#" ws "," ws "#);
+        rule.push_str(&gbnf_json_string(key));
+        rule.push_str(r#" ws ":" ws "#);
+        rule.push_str(gbnf_rule);
+    }
+    rule.push_str(r#" ws "}""#);
+    rule
+}
+
+fn gbnf_json_string(name: &str) -> String {
+    format!(r#""\"{name}\"""#)
 }
 
 fn gbnf_json_string_alts(names: impl IntoIterator<Item = &'static str>) -> String {
     names
         .into_iter()
-        .map(|name| format!(r#""\"{name}\"""#))
+        .map(gbnf_json_string)
         .collect::<Vec<_>>()
         .join(" | ")
 }
@@ -86,6 +122,8 @@ impl std::error::Error for InterpretError {}
 #[serde(rename_all = "lowercase")]
 enum Intent {
     Move,
+    Take,
+    Inventory,
     None,
 }
 
@@ -93,7 +131,18 @@ impl Intent {
     fn as_str(self) -> &'static str {
         match self {
             Self::Move => "move",
+            Self::Take => "take",
+            Self::Inventory => "inventory",
             Self::None => "none",
+        }
+    }
+
+    /// Extra JSON field after `intent`: (key, GBNF rule name).
+    fn extra(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Self::Move => Some(("direction", "direction")),
+            Self::Take => Some(("item", "item")),
+            Self::Inventory | Self::None => None,
         }
     }
 }
@@ -103,14 +152,24 @@ struct ModelReply {
     intent: Intent,
     #[serde(default)]
     direction: Option<Direction>,
+    #[serde(default)]
+    item: Option<ItemKind>,
 }
 
-pub fn direction_from_model_json(body: &str) -> Result<Direction, InterpretError> {
+pub fn command_from_model_json(body: &str) -> Result<Command, InterpretError> {
     let parsed: ModelReply =
         serde_json::from_str(body.trim()).map_err(|_| InterpretError::Unusable)?;
     match parsed.intent {
         Intent::None => Err(InterpretError::Unusable),
-        Intent::Move => parsed.direction.ok_or(InterpretError::Unusable),
+        Intent::Move => parsed
+            .direction
+            .map(Command::Move)
+            .ok_or(InterpretError::Unusable),
+        Intent::Take => parsed
+            .item
+            .map(Command::Take)
+            .ok_or(InterpretError::Unusable),
+        Intent::Inventory => Ok(Command::Inventory),
     }
 }
 
@@ -177,9 +236,9 @@ impl Interpreter {
         Ok(Self { backend, model })
     }
 
-    pub fn interpret(&mut self, input: &str) -> Result<Direction, InterpretError> {
+    pub fn interpret(&mut self, input: &str) -> Result<Command, InterpretError> {
         let body = self.generate_json(input)?;
-        direction_from_model_json(&body)
+        command_from_model_json(&body)
     }
 
     fn generate_json(&mut self, input: &str) -> Result<String, InterpretError> {
@@ -286,6 +345,9 @@ mod tests {
         for intent in Intent::iter() {
             assert_eq!(intent.as_str(), serde_lowercase_name(intent));
         }
+        for item in ItemKind::iter() {
+            assert_eq!(item.as_str(), serde_lowercase_name(item));
+        }
     }
 
     #[test]
@@ -297,12 +359,24 @@ mod tests {
                 "missing intent {}",
                 intent.as_str()
             );
+            assert!(
+                grammar.contains(&format!("{}-obj ::=", intent.as_str())),
+                "missing object rule for {}",
+                intent.as_str()
+            );
         }
         for direction in Direction::iter() {
             assert!(
                 grammar.contains(&gbnf_quoted(direction.as_str())),
                 "missing direction {}",
                 direction.as_str()
+            );
+        }
+        for item in ItemKind::iter() {
+            assert!(
+                grammar.contains(&gbnf_quoted(item.as_str())),
+                "missing item {}",
+                item.as_str()
             );
         }
         assert!(!grammar.contains(&gbnf_quoted("northwest")));
@@ -315,40 +389,67 @@ mod tests {
                 r#"{{ "intent": "move", "direction": "{}" }}"#,
                 direction.as_str()
             );
-            assert_eq!(direction_from_model_json(&body).unwrap(), direction);
+            assert_eq!(
+                command_from_model_json(&body).unwrap(),
+                Command::Move(direction)
+            );
         }
     }
 
     #[test]
-    fn none_intent_is_unusable() {
-        assert!(direction_from_model_json(r#"{ "intent": "none" }"#).is_err());
-        assert!(
-            direction_from_model_json(r#"{ "intent": "none", "direction": "north" }"#).is_err()
+    fn take_key_json_ok() {
+        assert_eq!(
+            command_from_model_json(r#"{ "intent": "take", "item": "key" }"#).unwrap(),
+            Command::Take(ItemKind::Key)
         );
     }
 
     #[test]
+    fn inventory_json_ok() {
+        assert_eq!(
+            command_from_model_json(r#"{ "intent": "inventory" }"#).unwrap(),
+            Command::Inventory
+        );
+    }
+
+    #[test]
+    fn none_intent_is_unusable() {
+        assert!(command_from_model_json(r#"{ "intent": "none" }"#).is_err());
+        assert!(command_from_model_json(r#"{ "intent": "none", "direction": "north" }"#).is_err());
+    }
+
+    #[test]
     fn move_without_direction_is_unusable() {
-        assert!(direction_from_model_json(r#"{ "intent": "move" }"#).is_err());
+        assert!(command_from_model_json(r#"{ "intent": "move" }"#).is_err());
+    }
+
+    #[test]
+    fn take_without_item_is_unusable() {
+        assert!(command_from_model_json(r#"{ "intent": "take" }"#).is_err());
     }
 
     #[test]
     fn prose_is_unusable() {
-        assert!(direction_from_model_json("you walk south into mist").is_err());
+        assert!(command_from_model_json("you walk south into mist").is_err());
     }
 
     #[test]
     fn missing_field_is_unusable() {
-        assert!(direction_from_model_json(r#"{}"#).is_err());
-        assert!(direction_from_model_json(r#"{ "foo": "south" }"#).is_err());
-        assert!(direction_from_model_json(r#"{ "direction": "south" }"#).is_err());
+        assert!(command_from_model_json(r#"{}"#).is_err());
+        assert!(command_from_model_json(r#"{ "foo": "south" }"#).is_err());
+        assert!(command_from_model_json(r#"{ "direction": "south" }"#).is_err());
     }
 
     #[test]
     fn northwest_is_unusable() {
         assert!(
-            direction_from_model_json(r#"{ "intent": "move", "direction": "northwest" }"#).is_err()
+            command_from_model_json(r#"{ "intent": "move", "direction": "northwest" }"#).is_err()
         );
+    }
+
+    #[test]
+    fn unknown_item_is_unusable() {
+        assert!(command_from_model_json(r#"{ "intent": "take", "item": "lantern" }"#).is_err());
     }
 
     fn scratch_dir() -> PathBuf {
