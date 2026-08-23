@@ -1,3 +1,3 @@
 pub mod action;
-pub mod ollama;
+pub mod llm;
 pub mod world;

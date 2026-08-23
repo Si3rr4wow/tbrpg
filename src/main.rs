@@ -1,7 +1,7 @@
 use std::io::{self, BufRead, Write};
 
 use tbrpg::action::{Line, classify_line};
-use tbrpg::ollama::{InterpretError, interpret};
+use tbrpg::llm::{InterpretError, Interpreter};
 use tbrpg::world::Position;
 
 fn main() {
@@ -16,6 +16,17 @@ fn run() -> io::Result<()> {
     let mut stdout = io::stdout();
     let mut lines = stdin.lock().lines();
     let mut here = Position::origin();
+
+    let mut interpreter = match Interpreter::load() {
+        Ok(interpreter) => Some(interpreter),
+        Err(err) => {
+            writeln!(
+                stdout,
+                "{err}\nCardinals still work. Sentences will not, until TBRPG_MODEL points at a GGUF."
+            )?;
+            None
+        }
+    };
 
     writeln!(
         stdout,
@@ -49,17 +60,26 @@ fn run() -> io::Result<()> {
             Line::Reject => {
                 writeln!(stdout, "the Void does not understand")?;
             }
-            Line::NeedsModel => match interpret(&line) {
-                Ok(direction) => {
-                    here.apply(direction);
-                    writeln!(stdout, "{}", here.describe())?;
+            Line::NeedsModel => match interpreter.as_mut() {
+                None => {
+                    writeln!(
+                        stdout,
+                        "{}",
+                        InterpretError::Unreachable("no GGUF loaded".into())
+                    )?;
                 }
-                Err(InterpretError::Unusable) => {
-                    writeln!(stdout, "the Void does not understand")?;
-                }
-                Err(err) => {
-                    writeln!(stdout, "{err}")?;
-                }
+                Some(interpreter) => match interpreter.interpret(&line) {
+                    Ok(direction) => {
+                        here.apply(direction);
+                        writeln!(stdout, "{}", here.describe())?;
+                    }
+                    Err(InterpretError::Unusable) => {
+                        writeln!(stdout, "the Void does not understand")?;
+                    }
+                    Err(err) => {
+                        writeln!(stdout, "{err}")?;
+                    }
+                },
             },
         }
     }
