@@ -35,13 +35,23 @@ jobs:
     runs-on: windows-latest
     env:
       CMAKE_GENERATOR: Ninja
+      # Do not let clang++ from PATH compile llama.cpp against new MSVC STL (STL1000).
+      CMAKE_C_COMPILER: cl
+      CMAKE_CXX_COMPILER: cl
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: ilammy/msvc-dev-cmd@v1
-      - uses: KyleMayes/install-llvm-action@v2
-        with:
-          version: "18"
+      - name: Bindgen uses VS libclang
+        shell: pwsh
+        run: |
+          $bin = Join-Path $env:VCINSTALLDIR "Tools\Llvm\x64\bin"
+          $dll = Join-Path $bin "libclang.dll"
+          if (-not (Test-Path $dll)) {
+            throw "missing $dll — VS C++ workload must include Clang/LLVM for bindgen"
+          }
+          "LIBCLANG_PATH=$bin" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Write-Host "LIBCLANG_PATH=$bin"
       - uses: jakoch/install-vulkan-sdk-action@v1
         with:
           cache: true

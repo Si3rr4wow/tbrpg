@@ -12,6 +12,14 @@ if (-not $env:CMAKE_GENERATOR) {
     }
 }
 
+# Clang on PATH + new MSVC headers → STL1000. Keep llama.cpp on cl.exe.
+if (-not $env:CMAKE_C_COMPILER) {
+    $env:CMAKE_C_COMPILER = "cl"
+}
+if (-not $env:CMAKE_CXX_COMPILER) {
+    $env:CMAKE_CXX_COMPILER = "cl"
+}
+
 cargo build --release
 if ($LASTEXITCODE -ne 0) {
     throw "cargo build --release failed with exit code $LASTEXITCODE"

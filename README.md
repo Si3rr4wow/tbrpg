@@ -19,7 +19,7 @@ cd tbrpg && ./tbrpg
 
 ## Windows
 
-Needs Visual Studio Build Tools (C++), CMake, Clang (for bindgen), Ninja, and the [Vulkan SDK](https://vulkan.lunarg.com/) with `VULKAN_SDK` set. llama.cpp uses **Vulkan**. The Windows CMake build should use the Ninja generator (`CMAKE_GENERATOR=Ninja`); Visual Studio’s parallel ExternalProject step races `vulkan-shaders-gen`.
+Needs Visual Studio Build Tools (C++ **and** the Clang/LLVM component for bindgen), CMake, Ninja, and the [Vulkan SDK](https://vulkan.lunarg.com/) with `VULKAN_SDK` set. llama.cpp uses **Vulkan**. Use Ninja (`CMAKE_GENERATOR=Ninja`) and compile llama.cpp with **MSVC** (`CMAKE_C_COMPILER` / `CMAKE_CXX_COMPILER` = `cl`); do not put an older standalone Clang on `PATH` or MSVC’s STL will reject it (`STL1000`). Visual Studio’s parallel ExternalProject step races `vulkan-shaders-gen`.
 
 ```powershell
 $env:TBRPG_MODEL = "$HOME\models\qwen2.5-0.5b.gguf"
