@@ -1,3 +1,68 @@
+use std::io::{self, BufRead, Write};
+
+use tbrpg::action::{Line, classify_line};
+use tbrpg::ollama::{InterpretError, interpret};
+use tbrpg::world::Position;
+
 fn main() {
-    println!("Hello, world!");
+    if let Err(err) = run() {
+        eprintln!("{err}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> io::Result<()> {
+    let stdin = io::stdin();
+    let mut stdout = io::stdout();
+    let mut lines = stdin.lock().lines();
+    let mut here = Position::origin();
+
+    writeln!(
+        stdout,
+        "You wake in the Void. Cardinals only. Type quit to leave.\n{}",
+        here.describe()
+    )?;
+    stdout.flush()?;
+
+    loop {
+        write!(stdout, "> ")?;
+        stdout.flush()?;
+
+        let Some(line) = lines.next() else {
+            writeln!(stdout)?;
+            break;
+        };
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+
+        match classify_line(&line) {
+            Line::Quit => {
+                writeln!(stdout, "The Void forgets you.")?;
+                break;
+            }
+            Line::Move(direction) => {
+                here.apply(direction);
+                writeln!(stdout, "{}", here.describe())?;
+            }
+            Line::Reject => {
+                writeln!(stdout, "the Void does not understand")?;
+            }
+            Line::NeedsModel => match interpret(&line) {
+                Ok(direction) => {
+                    here.apply(direction);
+                    writeln!(stdout, "{}", here.describe())?;
+                }
+                Err(InterpretError::Unusable) => {
+                    writeln!(stdout, "the Void does not understand")?;
+                }
+                Err(err) => {
+                    writeln!(stdout, "{err}")?;
+                }
+            },
+        }
+    }
+
+    Ok(())
 }
