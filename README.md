@@ -28,7 +28,7 @@ cargo run --release
 # dist\tbrpg-windows.zip — unzip and run tbrpg.exe from that folder
 ```
 
-`TBRPG_BUNDLE_MODEL` overrides which GGUF the bundle scripts copy. GitHub Releases (tag `v*`) attach both zips.
+`TBRPG_BUNDLE_MODEL` overrides which GGUF the bundle scripts copy. GitHub Releases (tag `v*`) attach both zips. Before zipping, `bundle.ps1` runs `scripts/sync-windows-deps.ps1`, which reads `dumpbin /dependents` for `tbrpg.exe` and auto-copies every non-system DLL it imports (the MSVC runtime, OpenMP, etc.) from `VCToolsRedistDir` into the bundle, so the zip runs on machines without a matching Visual C++ Redistributable. Any dependency that is neither OS-provided nor found in the redist fails the build.
 
 `n` / `north` skip the model. `cargo test` does not load weights.
 

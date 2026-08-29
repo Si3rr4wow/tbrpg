@@ -62,6 +62,13 @@ if ($vulkanDll) {
     Copy-Item $vulkanDll $dist
 }
 
+# Copy every non-system DLL the exe imports (MSVC runtime, OpenMP, ...) straight
+# from the build toolset's redist, and fail if any dependency has no known source.
+# Runs before zipping so a broken archive is never written.
+& (Join-Path $PSScriptRoot "sync-windows-deps.ps1") `
+    -Exe (Join-Path $root "target\release\tbrpg.exe") `
+    -DistDir $dist
+
 $zip = Join-Path $root "dist\tbrpg-windows.zip"
 if (Test-Path $zip) {
     Remove-Item -Force $zip
