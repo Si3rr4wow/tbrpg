@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use strum::EnumIter;
 
-use crate::item::ItemKind;
+use crate::item::{FixtureKind, ItemKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, EnumIter)]
 #[serde(rename_all = "lowercase")]
@@ -30,6 +30,7 @@ impl Direction {
 pub enum Command {
     Move(Direction),
     Take(ItemKind),
+    Open(FixtureKind),
     Inventory,
 }
 
@@ -38,6 +39,8 @@ pub enum Line {
     Move(Direction),
     /// Take whatever is on this tile. Bypass does not name an item.
     Take,
+    /// Open whatever fixture is on this tile. Bypass does not name it.
+    Open,
     Inventory,
     NeedsModel,
     /// CSI/arrow junk, fillers, or no letters — do not call the model.
@@ -55,6 +58,9 @@ pub fn classify_line(raw: &str) -> Line {
     }
     if is_take_bypass(line) {
         return Line::Take;
+    }
+    if is_open_bypass(line) {
+        return Line::Open;
     }
     if let Some(direction) = parse_bypass(line) {
         return Line::Move(direction);
@@ -76,6 +82,13 @@ fn is_take_bypass(line: &str) -> bool {
     matches!(
         line.to_ascii_lowercase().as_str(),
         "take" | "get" | "pickup"
+    )
+}
+
+fn is_open_bypass(line: &str) -> bool {
+    matches!(
+        line.to_ascii_lowercase().as_str(),
+        "open" | "unlock"
     )
 }
 
@@ -178,5 +191,12 @@ mod tests {
         assert!(matches!(classify_line("look in my bag"), Line::NeedsModel));
         assert!(matches!(classify_line("scan inventory"), Line::NeedsModel));
         assert!(matches!(classify_line("pick up the key"), Line::NeedsModel));
+        assert!(matches!(classify_line("open the chest"), Line::NeedsModel));
+    }
+
+    #[test]
+    fn open_bypass() {
+        assert!(matches!(classify_line("open"), Line::Open));
+        assert!(matches!(classify_line("UNLOCK"), Line::Open));
     }
 }

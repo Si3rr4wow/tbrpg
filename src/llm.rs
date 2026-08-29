@@ -14,18 +14,20 @@ use serde::{Deserialize, Serialize};
 use strum::{EnumIter, IntoEnumIterator};
 
 use crate::action::{Command, Direction};
-use crate::item::ItemKind;
+use crate::item::{FixtureKind, ItemKind};
 
 fn system_prompt() -> String {
     let dirs = join_english(Direction::iter().map(Direction::as_str));
     let items = join_english(ItemKind::iter().map(ItemKind::as_str));
+    let fixtures = join_english(FixtureKind::iter().map(FixtureKind::as_str));
     format!(
         "\
 You classify a player's sentence in an empty void.
 If they clearly ask to go a cardinal direction, set intent to move and direction to {dirs}.
 If they ask to look in a bag, backpack, or pockets, or to scan or check inventory, set intent to inventory.
 If they ask to pick up, take, grab, or get a thing, set intent to take and item to one of: {items}.
-Allowed items: {items}. Never invent an item or a direction.
+If they ask to open, unlock, or use a key on a thing, set intent to open and fixture to one of: {fixtures}.
+Allowed items: {items}. Allowed fixtures: {fixtures}. Never invent an item, fixture, or direction.
 If the text is filler, a typo, hesitation, key-noise, or does not match those intents, set intent to none.
 Reply with JSON only."
     )
@@ -61,10 +63,12 @@ fn reply_gbnf() -> String {
 {objects}
 direction ::= {direction}
 item ::= {item}
+fixture ::= {fixture}
 ws ::= [ \t\n]*
 "#,
         direction = gbnf_json_string_alts(Direction::iter().map(Direction::as_str)),
         item = gbnf_json_string_alts(ItemKind::iter().map(ItemKind::as_str)),
+        fixture = gbnf_json_string_alts(FixtureKind::iter().map(FixtureKind::as_str)),
     )
 }
 
@@ -123,6 +127,7 @@ impl std::error::Error for InterpretError {}
 enum Intent {
     Move,
     Take,
+    Open,
     Inventory,
     None,
 }
@@ -132,6 +137,7 @@ impl Intent {
         match self {
             Self::Move => "move",
             Self::Take => "take",
+            Self::Open => "open",
             Self::Inventory => "inventory",
             Self::None => "none",
         }
@@ -142,6 +148,7 @@ impl Intent {
         match self {
             Self::Move => Some(("direction", "direction")),
             Self::Take => Some(("item", "item")),
+            Self::Open => Some(("fixture", "fixture")),
             Self::Inventory | Self::None => None,
         }
     }
@@ -154,6 +161,8 @@ struct ModelReply {
     direction: Option<Direction>,
     #[serde(default)]
     item: Option<ItemKind>,
+    #[serde(default)]
+    fixture: Option<FixtureKind>,
 }
 
 pub fn command_from_model_json(body: &str) -> Result<Command, InterpretError> {
@@ -168,6 +177,10 @@ pub fn command_from_model_json(body: &str) -> Result<Command, InterpretError> {
         Intent::Take => parsed
             .item
             .map(Command::Take)
+            .ok_or(InterpretError::Unusable),
+        Intent::Open => parsed
+            .fixture
+            .map(Command::Open)
             .ok_or(InterpretError::Unusable),
         Intent::Inventory => Ok(Command::Inventory),
     }
@@ -348,6 +361,9 @@ mod tests {
         for item in ItemKind::iter() {
             assert_eq!(item.as_str(), serde_lowercase_name(item));
         }
+        for fixture in FixtureKind::iter() {
+            assert_eq!(fixture.as_str(), serde_lowercase_name(fixture));
+        }
     }
 
     #[test]
@@ -379,6 +395,13 @@ mod tests {
                 item.as_str()
             );
         }
+        for fixture in FixtureKind::iter() {
+            assert!(
+                grammar.contains(&gbnf_quoted(fixture.as_str())),
+                "missing fixture {}",
+                fixture.as_str()
+            );
+        }
         assert!(!grammar.contains(&gbnf_quoted("northwest")));
     }
 
@@ -397,10 +420,18 @@ mod tests {
     }
 
     #[test]
-    fn take_key_json_ok() {
+    fn take_chest_key_json_ok() {
         assert_eq!(
-            command_from_model_json(r#"{ "intent": "take", "item": "key" }"#).unwrap(),
-            Command::Take(ItemKind::Key)
+            command_from_model_json(r#"{ "intent": "take", "item": "chest key" }"#).unwrap(),
+            Command::Take(ItemKind::ChestKey)
+        );
+    }
+
+    #[test]
+    fn open_chest_json_ok() {
+        assert_eq!(
+            command_from_model_json(r#"{ "intent": "open", "fixture": "chest" }"#).unwrap(),
+            Command::Open(FixtureKind::Chest)
         );
     }
 
@@ -429,6 +460,11 @@ mod tests {
     }
 
     #[test]
+    fn open_without_fixture_is_unusable() {
+        assert!(command_from_model_json(r#"{ "intent": "open" }"#).is_err());
+    }
+
+    #[test]
     fn prose_is_unusable() {
         assert!(command_from_model_json("you walk south into mist").is_err());
     }
@@ -449,7 +485,13 @@ mod tests {
 
     #[test]
     fn unknown_item_is_unusable() {
+        assert!(command_from_model_json(r#"{ "intent": "take", "item": "key" }"#).is_err());
         assert!(command_from_model_json(r#"{ "intent": "take", "item": "lantern" }"#).is_err());
+    }
+
+    #[test]
+    fn unknown_fixture_is_unusable() {
+        assert!(command_from_model_json(r#"{ "intent": "open", "fixture": "door" }"#).is_err());
     }
 
     fn scratch_dir() -> PathBuf {

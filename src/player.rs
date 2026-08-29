@@ -18,6 +18,10 @@ impl Player {
         self.inventory.push(item);
     }
 
+    pub fn has(&self, kind: ItemKind) -> bool {
+        self.inventory.contains(&kind)
+    }
+
     pub fn list_lines(&self) -> Vec<String> {
         self.inventory
             .iter()
@@ -48,8 +52,12 @@ mod tests {
     #[test]
     fn add_key_lists_it() {
         let mut player = Player::new();
-        player.add(ItemKind::Key);
-        assert_eq!(player.list_lines(), vec!["- key".to_string()]);
-        assert_eq!(player.inventory_text(), "You are carrying:\n- key");
+        player.add(ItemKind::ChestKey);
+        assert!(player.has(ItemKind::ChestKey));
+        assert_eq!(player.list_lines(), vec!["- chest key".to_string()]);
+        assert_eq!(
+            player.inventory_text(),
+            "You are carrying:\n- chest key"
+        );
     }
 }
